@@ -25,7 +25,7 @@ export const CHECKIN_CATEGORIES = {
   // "avoidance" has no button on purpose — see backend/notifications/router.py.
   emotion: [
     { identifier: 'tired', buttonTitle: '😴 Tired', options: BACKGROUND },
-    { identifier: 'unclear', buttonTitle: '🤷 Where to start?', options: BACKGROUND },
+    { identifier: 'unclear', buttonTitle: '🤷 Unsure', options: BACKGROUND },
     { identifier: 'more', buttonTitle: '💭 Other', options: BACKGROUND },
   ],
   emotion_more: [

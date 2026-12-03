@@ -88,7 +88,7 @@ def register_device(
 # rarely self-admitted in the moment, and gets inferred from repeated silence instead.
 FIRST_REASONS = [
     {"label": "😴 Tired", "value": "tired"},
-    {"label": "🤷 Where to start?", "value": "unclear"},
+    {"label": "🤷 Unsure", "value": "unclear"},
     {"label": "💭 Other", "value": "more"},
 ]
 MORE_REASONS = [
