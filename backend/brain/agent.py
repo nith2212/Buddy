@@ -58,7 +58,7 @@ EMOTION_FRESHNESS = timedelta(hours=24)
 FALLBACK_REPLY = {
     "chat": "I'm having trouble finding my words right now. Try me again in a moment?",
     "initiate": "Hey, I'm here. What feels hardest about this one right now?",
-    "closing": "Okay, no pressure. I'll check in again later.",
+    "closing": "Okay, no pressure. I'll check in again later.",  # only when a check-in is coming: _closing_fallback
 }
 
 EMOTION_WORDS = {
@@ -95,6 +95,26 @@ CAUSE_WORDS = {
 # weekly facts (echo.week.*) are for Buddy's judgment only, through _context_line, and the name comes through
 # _name_line, which says how sparingly to use it
 _CAUSE_KEYS = ("blocker.", "pattern.", "echo.", "profile.")
+
+
+_PROMISES_A_CHECKIN = re.compile(r"\b(?:check(?:ing)? in|remind|ping|nudge)\b", re.IGNORECASE)
+
+
+def _closing_fallback(checkin_coming: bool) -> str:
+    return FALLBACK_REPLY["closing"] if checkin_coming else "Okay, no pressure. I'm here whenever you're ready."
+
+
+def _fit_closing(reply: str, checkin_coming: bool) -> Optional[str]:
+    """The closing note is a phone notification: its first two sentences at most (the model wrote five on the
+    developer's phone, 2026-12-03), no question, and no check-in promised unless one is coming. None = use the
+    fixed line instead."""
+    sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", reply) if s.strip() and "?" not in s]
+    text = " ".join(sentences[:MAX_SENTENCES["closing"]])
+    if len(text.split()) < 3 or len(text) > CLOSING_MAX_CHARS:
+        return None
+    if not checkin_coming and _PROMISES_A_CHECKIN.search(text):
+        return None
+    return text
 
 
 def _name_line(name: Optional[str]) -> Optional[str]:
@@ -172,9 +192,18 @@ async def run_turn(
     candidates = interventions_for(top_state)
     available = [c for c in candidates if c.intervention not in recent[-EXCLUDE_RECENT:]] or candidates
 
+    # A closing note may only promise a check-in that will really come: after a status tap, a task gets one
+    # again only when it has a due date (cron._eligible_tasks). Phone test, 2026-12-03.
+    checkin_coming = task.due_date is not None
+    if mode == "closing":
+        situation += ("\nBuddy will check in on this task again by itself, so you may say you'll check in later."
+                      if checkin_coming else
+                      "\nBuddy will NOT check in on this task again by itself: never say you'll check in later or "
+                      "remind them. Say you're around whenever they're ready.")
+
     if mode == "closing" and top is None:
         # No confident state: neutral closing, no LLM call (CLAUDE.md state-detection spec).
-        reply = FALLBACK_REPLY["closing"]
+        reply = _closing_fallback(checkin_coming)
         reasoning = {"mode": mode, "hypotheses": [], "top_state": None, "intervention": None,
                      "reason": "no confident state; neutral closing", "fallback": False}
         _learn(db, user_id, task_id, None, reply, reasoning, None, None, recent)
@@ -203,9 +232,15 @@ async def run_turn(
             previous_reply=next((h["content"] for h in reversed(history) if h["role"] == "assistant"), None))
         if reply is None:
             raise llm.LLMError(f"reply rejected by checks: {checks['hard']}")
+        if mode == "closing":
+            fitted = _fit_closing(reply, checkin_coming)
+            if fitted != reply:
+                checks["closing_fitted"] = True
+            reply = fitted or _closing_fallback(checkin_coming)
     except llm.LLMError as e:
         logger.warning("Buddy turn fell back (mode=%s task_id=%s): %s", mode, task_id, e)
-        fallback, reply = True, FALLBACK_REPLY[mode]
+        fallback = True
+        reply = _closing_fallback(checkin_coming) if mode == "closing" else FALLBACK_REPLY[mode]
         chosen, reason = available[0], "fallback"
 
     reasoning = {

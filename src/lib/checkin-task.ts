@@ -17,12 +17,13 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(CHECKIN_TASK, asyn
   if (error || !data) return;
   try {
     if ('actionIdentifier' in data) {
+      const response = withData(data);
       // Taps that open the app (the notification itself, "Let's chat") are the app's to handle: it opens the chat.
-      const stage = (data.notification.request.content.data as { stage?: string } | null)?.stage;
-      if (data.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) return;
-      if (stage === 'chat_opt_in' && data.actionIdentifier === 'yes') return;
+      const stage = (response.notification.request.content.data as { stage?: string } | null)?.stage;
+      if (response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) return;
+      if (stage === 'chat_opt_in' && response.actionIdentifier === 'yes') return;
       const token = await SecureStore.getItemAsync(TOKEN_KEY);
-      if (token) await handleCheckinResponse(data, token, { openChat: () => {} });
+      if (token) await handleCheckinResponse(response, token, { openChat: () => {} });
       return;
     }
     const checkin = parseCheckinPush(data.data?.dataString);
@@ -31,5 +32,30 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(CHECKIN_TASK, asyn
     console.warn('[Checkin] background task failed:', e); // never log the check-in's text or the token
   }
 });
+
+/**
+ * With the app closed, Android hands the task the tapped notification's data as an unparsed JSON string
+ * (`content.dataString`), not as `content.data` like the running app gets (expo-notifications'
+ * NotificationSerializer). Found on the developer's phone, 2026-12-03: taps did nothing with Buddy swiped away.
+ */
+function withData(response: Notifications.NotificationResponse): Notifications.NotificationResponse {
+  const content = response.notification.request.content as typeof response.notification.request.content & {
+    dataString?: string;
+  };
+  if (content.data || !content.dataString) return response;
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    parsed = JSON.parse(content.dataString);
+  } catch {
+    return response;
+  }
+  return {
+    ...response,
+    notification: {
+      ...response.notification,
+      request: { ...response.notification.request, content: { ...content, data: parsed ?? {} } },
+    },
+  };
+}
 
 Notifications.registerTaskAsync(CHECKIN_TASK).catch((e) => console.warn('[Checkin] registerTaskAsync failed:', e));

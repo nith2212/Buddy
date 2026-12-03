@@ -11,7 +11,8 @@ import * as Notifications from 'expo-notifications';
 const BACKGROUND = { opensAppToForeground: false } as const;
 const OPEN_APP = { opensAppToForeground: true } as const;
 
-// Labels are the developer's wording (approved 2026-11-08). The server's `actions`
+// Labels are the developer's wording (approved 2026-11-08; shortened 2026-12-03, when Android squeezed the
+// third button of each set to nothing: keep all three at about 30 characters together). The server's `actions`
 // lists in backend/notifications/ mirror them; keep both in step. Short labels: Android cuts long ones.
 export const CHECKIN_CATEGORIES = {
   task_state: [
@@ -24,12 +25,12 @@ export const CHECKIN_CATEGORIES = {
   // "avoidance" has no button on purpose — see backend/notifications/router.py.
   emotion: [
     { identifier: 'tired', buttonTitle: '😴 Tired', options: BACKGROUND },
-    { identifier: 'unclear', buttonTitle: '🤷 Where do I start?', options: BACKGROUND },
-    { identifier: 'more', buttonTitle: '💭 Something else', options: BACKGROUND },
+    { identifier: 'unclear', buttonTitle: '🤷 Where to start?', options: BACKGROUND },
+    { identifier: 'more', buttonTitle: '💭 Other', options: BACKGROUND },
   ],
   emotion_more: [
-    { identifier: 'too_much', buttonTitle: '😤 Too much', options: BACKGROUND },
-    { identifier: 'afraid', buttonTitle: "😬 Scared it's not good", options: BACKGROUND },
+    { identifier: 'too_much', buttonTitle: '😤 Too big', options: BACKGROUND },
+    { identifier: 'afraid', buttonTitle: '😬 Scared', options: BACKGROUND },
     { identifier: 'bored', buttonTitle: '🥱 Boring', options: BACKGROUND },
   ],
   chat_opt_in: [

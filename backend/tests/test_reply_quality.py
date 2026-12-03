@@ -264,7 +264,7 @@ def test_closing_note_never_retries_and_swaps_a_bad_one_for_the_neutral_line(api
     monkeypatch.setattr(llm, "complete", fake)
 
     r = api.post("/checkin/action", json={"task_id": t, "stage": "chat_opt_in", "value": "no"}, headers=h)
-    assert r.json()["notification"]["body"] == agent.FALLBACK_REPLY["closing"]
+    assert r.json()["notification"]["body"] == agent._closing_fallback(checkin_coming=False)  # no due date
     assert len(fake.write_calls) == 1
 
 

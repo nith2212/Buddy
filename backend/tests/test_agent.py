@@ -226,7 +226,7 @@ def test_history_is_scoped_to_the_task(api, fake_llm):
 
 def test_declined_chat_gets_tailored_closing_in_one_llm_call(api, monkeypatch):
     _, h = register(api)
-    t = make_task(api, h)
+    t = make_task(api, h, due_date="2099-01-01T00:00:00Z")  # a due date: a check-in will come, so it may say so
     fake = FakeLLM(reply="Rest counts too. I'll check in tomorrow.")
     monkeypatch.setattr(llm, "complete", fake)
 
@@ -246,7 +246,7 @@ def test_declined_chat_with_no_state_makes_no_llm_call(api, monkeypatch):
     monkeypatch.setattr(llm, "complete", fake)
 
     r = api.post("/checkin/action", json={"task_id": t, "stage": "chat_opt_in", "value": "no"}, headers=h)
-    assert r.json()["notification"]["body"] == agent.FALLBACK_REPLY["closing"]
+    assert r.json()["notification"]["body"] == agent._closing_fallback(checkin_coming=False)  # no due date
     assert fake.calls == []
 
 
@@ -1074,3 +1074,34 @@ def test_a_failed_model_still_asks_with_a_fixed_glad_line(api, db, monkeypatch):
     body = say(api, h, t, "I finished it!")
     line = body["reply"].removesuffix(f" {agent.DONE_QUESTION}")
     assert body["offer_done"] is True and line in agent.FINISHED_LINES
+
+
+# ── the closing note (phone test, 2026-12-03: five sentences, and "I'll check in later" on any task) ─────────
+
+LONG_CLOSING = ("Hey Nith, no need to reply. Python basics is still there when you're ready, and you've already "
+                "finished Lessons A, B and C. Lesson D is the only one left. Just open it. I'll check in later.")
+
+
+def test_a_closing_note_keeps_its_first_two_sentences():
+    assert agent._fit_closing(LONG_CLOSING, checkin_coming=True) == (
+        "Hey Nith, no need to reply. Python basics is still there when you're ready, and you've already "
+        "finished Lessons A, B and C.")
+
+
+def test_a_closing_note_promises_a_check_in_only_when_one_is_coming():
+    promise = "No pressure at all. I'll check in later."
+    assert agent._fit_closing(promise, checkin_coming=True) == promise
+    assert agent._fit_closing(promise, checkin_coming=False) is None
+    assert "check in" not in agent._closing_fallback(False) and "check in" in agent._closing_fallback(True)
+
+
+def test_declining_the_chat_sends_a_fitted_closing_note(api, db, monkeypatch):
+    monkeypatch.setattr(llm, "complete", FakeLLM(reply=LONG_CLOSING))
+    _, h = register(api)
+    no_date = make_task(api, h)
+    for stage, value in (("task_state", "not_started"), ("emotion", "tired")):
+        api.post("/checkin/action", json={"task_id": no_date, "stage": stage, "value": value}, headers=h)
+    body = api.post("/checkin/action", json={"task_id": no_date, "stage": "chat_opt_in", "value": "no"},
+                    headers=h).json()
+    note = body["notification"]["body"]
+    assert note.count(".") <= 2 and "check in" not in note  # no due date: Buddy won't come back on its own
