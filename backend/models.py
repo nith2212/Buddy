@@ -47,6 +47,9 @@ class DeviceToken(Base):
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False, index=True)
     expo_push_token: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     platform: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # This app version draws check-ins itself, so it gets a data-only push and Android shows the buttons
+    # (src/lib/checkin-task.ts). Older versions get the plain push. Added to prod by db.ADDED_COLUMNS.
+    draws_buttons: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     updated_at: Mapped[datetime] = _ts(onupdate=utcnow)
 
 

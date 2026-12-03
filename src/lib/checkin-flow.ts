@@ -1,4 +1,5 @@
-// Drives the check-in flow once a push/local notification's action button is tapped:
+// Draws a check-in from the server's data-only push (so Android shows its buttons), and drives the check-in flow
+// once an action button is tapped:
 // POST the tap to the backend, then present whatever stage comes back next as a
 // local notification — chaining task_state -> emotion (-> emotion_more) -> chat_opt_in -> done
 // without needing another server-sent push for each step. Choosing "Yes, let's
@@ -10,6 +11,50 @@ import { API_BASE_URL } from '@/constants/api';
 import { CheckinStage } from '@/lib/checkin-categories';
 
 type Handlers = { openChat: (taskId: number) => void };
+
+/** What the server puts in a data-only check-in push (backend notifications/service.py, send_push). Its own key
+ * names on purpose: a `title` or `message` inside the data would make Expo show its own notification, without
+ * buttons. */
+export type CheckinPush = {
+  buddy_title: string;
+  buddy_body: string;
+  buddy_category?: CheckinStage;
+  stage: CheckinStage;
+  task_id: number;
+};
+
+/** One notification per task: each check-in step replaces the last, and drawing the same check-in twice (the
+ * background task and the app can both see it) replaces it instead of showing two. */
+const checkinId = (taskId: number) => `buddy-checkin-${taskId}`;
+
+export function parseCheckinPush(json: string | null | undefined): CheckinPush | null {
+  if (!json) return null;
+  try {
+    const p = JSON.parse(json);
+    return p && typeof p.buddy_title === 'string' && typeof p.task_id === 'number' && p.stage ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The check-in inside a push the app received while open (Android puts the data JSON under `body`). */
+export function checkinFromReceived(n: Notifications.Notification): CheckinPush | null {
+  const trigger = n.request.trigger as { remoteMessage?: { data?: Record<string, string> } } | null;
+  return parseCheckinPush(trigger?.remoteMessage?.data?.body);
+}
+
+export async function drawCheckin(c: CheckinPush) {
+  await Notifications.scheduleNotificationAsync({
+    identifier: checkinId(c.task_id),
+    content: {
+      title: c.buddy_title,
+      body: c.buddy_body,
+      data: { stage: c.stage, task_id: c.task_id },
+      ...(c.buddy_category ? { categoryIdentifier: c.buddy_category } : {}),
+    },
+    trigger: null, // now; on Android it goes to the default channel, "Check-ins" (app.json defaultChannel)
+  });
+}
 
 // When a tap launches the app from a killed state it can reach us twice (as the
 // "last response" and through the live listener). Re-posting would log a second
@@ -89,6 +134,7 @@ async function process(response: Notifications.NotificationResponse, token: stri
   const nextData = next.data as { stage?: string; task_id?: number; actions?: unknown[] };
 
   await Notifications.scheduleNotificationAsync({
+    identifier: checkinId(taskId),
     content: {
       title: next.title,
       body: next.body,

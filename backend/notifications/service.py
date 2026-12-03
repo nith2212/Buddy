@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -20,20 +21,34 @@ EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
 logger = logging.getLogger(__name__)
 
 
-async def send_push(
-    db: Session,
-    user_id: str,
-    title: str,
-    body: str,
-    data: dict[str, Any] | None = None,
-    category_id: str | None = None,
-) -> dict | None:
-    # Look up the user's registered Expo push token.
-    row = db.query(DeviceToken).filter(DeviceToken.user_id == user_id).first()
-    if not row:
-        logger.warning("send_push: no token for user_id=%s", user_id)
-        return None
+def buttons_enabled(user_id: str) -> bool:
+    """The rollout switch for the data-only push (env CHECKIN_BUTTONS): unset = off, "all" = everyone whose app
+    draws buttons, or a comma-separated list of user ids (to test on one phone first). A phone whose app can't draw
+    the push would show nothing, so this stays off until it's been seen working on real phones."""
+    value = os.getenv("CHECKIN_BUTTONS", "").strip()
+    return value == "all" or user_id in {v.strip() for v in value.split(",") if v.strip()}
 
+
+def push_payload(
+    row: DeviceToken, title: str, body: str, data: dict[str, Any] | None, category_id: str | None,
+    force_buttons: bool = False,
+) -> dict[str, Any]:
+    """
+    The Expo push request for one device.
+
+    Android leaves the buttons off a push with a title and text when the app is in the background or closed
+    (expo/expo #31503, INTERVIEW_NOTES 4.29). So a device whose app draws check-ins itself (draws_buttons) gets a
+    data-only push, and the app draws it with its buttons. Its own key names on purpose: a `title` or `message`
+    inside `data` would make Expo show its own notification, without buttons. Older app versions get the
+    plain push: still a check-in, just without buttons.
+    """
+    if row.draws_buttons and (force_buttons or buttons_enabled(row.user_id)):
+        return {
+            "to": row.expo_push_token,
+            "data": {**(data or {}), "buddy_title": title, "buddy_body": body,
+                     **({"buddy_category": category_id} if category_id else {})},
+            "priority": "high",  # wakes the phone so the app can draw it now
+        }
     payload = {
         "to": row.expo_push_token,
         "title": title,
@@ -43,9 +58,26 @@ async def send_push(
         "priority": "high",            # Bypasses Doze mode on Android.
     }
     if category_id:
-        # Must match a category registered client-side via setNotificationCategoryAsync —
-        # this is what makes Android render the action buttons at all.
-        payload["categoryId"] = category_id
+        payload["categoryId"] = category_id  # matches a category the app registered (no buttons on Android, though)
+    return payload
+
+
+async def send_push(
+    db: Session,
+    user_id: str,
+    title: str,
+    body: str,
+    data: dict[str, Any] | None = None,
+    category_id: str | None = None,
+    force_buttons: bool = False,
+) -> dict | None:
+    # Look up the user's registered Expo push token.
+    row = db.query(DeviceToken).filter(DeviceToken.user_id == user_id).first()
+    if not row:
+        logger.warning("send_push: no token for user_id=%s", user_id)
+        return None
+
+    payload = push_payload(row, title, body, data, category_id, force_buttons)
 
     async with httpx.AsyncClient() as client:
         resp = await client.post(
@@ -133,7 +165,9 @@ def checkin_message(task: Task | None, now: datetime, person: str | None = None)
     return title, bodies[now.date().toordinal() % len(bodies)].format(task=name)
 
 
-async def send_daily_checkin(db: Session, user_id: str, task_id: int, now: datetime | None = None) -> dict | None:
+async def send_daily_checkin(
+    db: Session, user_id: str, task_id: int, now: datetime | None = None, force_buttons: bool = False,
+) -> dict | None:
     """
     Scheduler entry point. Sends the initial task-state check-in notification.
     """
@@ -155,4 +189,5 @@ async def send_daily_checkin(db: Session, user_id: str, task_id: int, now: datet
             ],
         },
         category_id="task_state",
+        force_buttons=force_buttons,
     )

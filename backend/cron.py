@@ -16,12 +16,13 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from brain import echo
 from db import SessionLocal
-from models import Event, Onboarding, Task, User
+from models import DeviceToken, Event, Onboarding, Task, User
 from notifications.service import send_daily_checkin
 
 router = APIRouter(prefix="/cron", tags=["cron"])
@@ -112,6 +113,53 @@ async def cron_checkins(_: None = Depends(require_cron_secret)):
         db.close()
 
     return {"attempted": len(sent) + len(skipped) + len(failed), "sent": len(sent), "skipped": len(skipped), "failed": len(failed)}
+
+
+class CheckinTestRequest(BaseModel):
+    user_id: str = Field(min_length=1, max_length=36)
+
+
+@router.get("/button-devices")
+def cron_button_devices(_: None = Depends(require_cron_secret)):
+    """
+    For the developer's test (scripts/send-test-checkin.sh): which users' phones most recently registered as
+    drawing check-in buttons. Right after opening the updated app, the developer's phone is the newest. User ids
+    and times only: no push tokens, nothing anyone wrote.
+    """
+    db = SessionLocal()
+    try:
+        rows = db.execute(
+            select(DeviceToken.user_id, DeviceToken.updated_at).where(DeviceToken.draws_buttons.is_(True))
+            .order_by(DeviceToken.updated_at.desc()).limit(5)
+        ).all()
+    finally:
+        db.close()
+    return [{"user_id": r.user_id, "registered_at": r.updated_at.isoformat() if r.updated_at else None} for r in rows]
+
+
+@router.post("/checkin-test")
+async def cron_checkin_test(payload: CheckinTestRequest, _: None = Depends(require_cron_secret)):
+    """
+    For the developer, to test the check-in buttons on a phone: sends one check-in now about that user's most
+    urgent open task, with buttons if their app draws them, whatever CHECKIN_BUTTONS says. Put the phone in the
+    state to test (Buddy open, in the background, swiped away), then call this. An operator endpoint behind the
+    cron secret, not a user one: the user id comes from the developer, never from an app. Records no
+    checkin_sent event, so it doesn't touch the daily limit or Echo's counts.
+    """
+    db = SessionLocal()
+    try:
+        task = db.execute(
+            select(Task).where(Task.user_id == payload.user_id, Task.status == "open")
+            .order_by(Task.due_date.is_(None), Task.due_date.asc(), Task.created_at.asc()).limit(1)
+        ).scalar_one_or_none()
+        if task is None:
+            raise HTTPException(status_code=404, detail="No open task for that user")
+        result = await send_daily_checkin(db, payload.user_id, task.id, force_buttons=True)
+    finally:
+        db.close()
+    if result is None:
+        raise HTTPException(status_code=404, detail="No device registered for that user")
+    return {"sent": True, "task_id": task.id, "ticket_status": result.get("status")}
 
 
 @router.post("/echo")

@@ -1,6 +1,6 @@
 {
   "name": "buddy-app",
-  "main": "expo-router/entry",
+  "main": "index.ts",
   "version": "1.0.0",
   "license": "UNLICENSED",
   "dependencies": {

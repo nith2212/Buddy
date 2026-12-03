@@ -12,18 +12,18 @@ import { useAuth } from '@/hooks/use-auth';
 import { SessionProvider } from '@/hooks/use-session';
 import { ThemeRoot, useTheme } from '@/hooks/use-theme';
 import { registerCheckinCategories } from '@/lib/checkin-categories';
-import { handleCheckinResponse } from '@/lib/checkin-flow';
+import { checkinFromReceived, drawCheckin, handleCheckinResponse } from '@/lib/checkin-flow';
 import { registerPushToken } from '@/lib/push';
 
 SplashScreen.preventAutoHideAsync();
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
+  // A data-only check-in push has no title or text of its own: never show it as an empty banner. The app draws
+  // the real check-in (src/lib/checkin-task.ts and the listener below).
+  handleNotification: async (n) => {
+    const show = !!(n.request.content.title || n.request.content.body);
+    return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
+  },
 });
 
 export default function RootLayout() {
@@ -77,9 +77,12 @@ function App() {
       if (last) respond(last);
     });
 
-    const receivedSub = Notifications.addNotificationReceivedListener((n) =>
-      console.log('[NotificationReceived]', JSON.stringify(n)),
-    );
+    // With the app open, draw a data-only check-in here too. The background task may also draw it; both use the
+    // same notification id, so it shows once.
+    const receivedSub = Notifications.addNotificationReceivedListener((n) => {
+      const checkin = checkinFromReceived(n);
+      if (checkin) drawCheckin(checkin).catch((e) => console.warn('[Checkin] draw failed:', e));
+    });
     const responseSub = Notifications.addNotificationResponseReceivedListener(respond);
     return () => {
       receivedSub.remove();

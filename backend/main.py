@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from auth import router as auth_router
 from chat import router as chat_router
 from cron import router as cron_router
-from db import Base, engine
+from db import Base, add_missing_columns, engine
 from echo_routes import router as echo_router
 from me import router as me_router
 from notifications.router import router as notifications_router
@@ -22,6 +22,9 @@ logging.basicConfig(level=logging.INFO)
 async def lifespan(app: FastAPI):
     # Create all tables defined in models.py if they don't exist yet.
     Base.metadata.create_all(bind=engine)
+    # ...and add new columns to tables that already existed (db.ADDED_COLUMNS).
+    for column in add_missing_columns():
+        logging.getLogger(__name__).info("added column %s", column)
     yield
 
 

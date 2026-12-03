@@ -31,6 +31,8 @@ class RegisterDeviceRequest(BaseModel):
     # Expo push tokens look like ExponentPushToken[...] (or ExpoPushToken[...]).
     expo_push_token: str = Field(pattern=r"^Expo(nent)?PushToken\[[^\]]+\]$")
     platform: Optional[str] = Field(default=None, max_length=20)
+    # Sent by app versions that draw check-ins themselves (data-only push, so Android shows the buttons).
+    draws_buttons: bool = False
 
 
 class CheckinActionRequest(BaseModel):
@@ -59,8 +61,10 @@ def register_device(
         if row:
             row.user_id = user.id
             row.platform = payload.platform or row.platform
+            row.draws_buttons = payload.draws_buttons  # follows the installed app version
         else:
-            db.add(DeviceToken(user_id=user.id, expo_push_token=payload.expo_push_token, platform=payload.platform))
+            db.add(DeviceToken(user_id=user.id, expo_push_token=payload.expo_push_token, platform=payload.platform,
+                               draws_buttons=payload.draws_buttons))
         try:
             db.commit()
             return {"status": "ok"}

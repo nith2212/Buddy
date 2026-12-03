@@ -2,7 +2,7 @@
 # Defaults to SQLite locally. Set DATABASE_URL env var to switch to Postgres in production.
 
 import os
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 from dotenv import load_dotenv
 
@@ -30,6 +30,29 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 class Base(DeclarativeBase):
     pass
+
+
+# Columns added to a table that already existed in prod. create_all only creates missing TABLES, so each new
+# column on an existing table is listed here and added at startup when it's missing. Each entry: (table, column,
+# SQL type with a default, so existing rows get a value). Safe to run on every cold start and from two at once.
+ADDED_COLUMNS = [
+    ("device_tokens", "draws_buttons", "BOOLEAN NOT NULL DEFAULT false"),  # 2026-12-03, check-in buttons
+]
+
+
+def add_missing_columns(bind=None) -> list[str]:
+    """Adds any ADDED_COLUMNS the database doesn't have yet; returns the ones it added."""
+    bind = bind or engine
+    insp = inspect(bind)
+    added = []
+    for table, column, ddl in ADDED_COLUMNS:
+        if not insp.has_table(table) or column in {c["name"] for c in insp.get_columns(table)}:
+            continue
+        guard = "IF NOT EXISTS " if bind.dialect.name == "postgresql" else ""  # two cold starts may race here
+        with bind.begin() as conn:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {guard}{column} {ddl}"))
+        added.append(f"{table}.{column}")
+    return added
 
 
 def get_db():

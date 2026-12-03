@@ -37,7 +37,9 @@ export async function registerPushToken(authToken: string, ask = false): Promise
   const res = await fetch(`${API_BASE_URL}/devices/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-    body: JSON.stringify({ expo_push_token: pushToken.data, platform: 'android' }),
+    // draws_buttons: this app version draws check-ins itself (src/lib/checkin-task.ts), so the server may send it a
+    // data-only push. Older versions don't say so and keep getting the plain push.
+    body: JSON.stringify({ expo_push_token: pushToken.data, platform: 'android', draws_buttons: true }),
   });
   return res.ok; // never log the push token itself
 }

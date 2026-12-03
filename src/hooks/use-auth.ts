@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import { API_BASE_URL, INVITE_CODE } from '@/constants/api';
 
-const TOKEN_KEY = 'buddy_token';
+export const TOKEN_KEY = 'buddy_token'; // also read by the check-in background task (src/lib/checkin-task.ts)
 const USER_ID_KEY = 'buddy_user_id';
 // Set once onboarding is finished. "Delete my data" clears it, so a fresh identity sees onboarding again.
 const ONBOARDED_KEY = 'buddy_onboarded';
